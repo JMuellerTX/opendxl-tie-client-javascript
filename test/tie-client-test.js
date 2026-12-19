@@ -4,7 +4,11 @@
 const expect = require('chai').expect
 const dxl = require('@opendxl/dxl-client')
 const MessageUtils = require('@opendxl/dxl-bootstrap').MessageUtils
-const TieClient = require('..').TieClient
+const tie = require('..')
+const TieClient = tie.TieClient
+const FileProvider = tie.FileProvider
+const HashType = tie.HashType
+const TrustLevel = tie.TrustLevel
 
 function createMockDxlClient () {
   const registered = {}
@@ -149,5 +153,54 @@ describe('TieClient event callbacks', function () {
     expect(function () {
       dxlClient.registered[detectionTopic][0](badJsonEvent)
     }).to.not.throw()
+  })
+
+  it('handles reputation change events with empty or null sections', function () {
+    const dxlClient = createMockDxlClient()
+    const tieClient = new TieClient(dxlClient)
+    const received = []
+    const topic = '/mcafee/event/tie/file/repchange/broadcast'
+
+    tieClient.addFileReputationChangeCallback(function (payload) {
+      received.push(payload)
+    })
+
+    const event = new dxl.Event(topic)
+    MessageUtils.objectToJsonPayload(event, {
+      newReputations: {},
+      oldReputations: { reputations: null },
+      relationships: null,
+      updateTime: 1409851328
+    })
+    dxlClient.registered[topic][0](event)
+    expect(received).to.have.lengthOf(1)
+    expect(received[0].updateTime).to.equal(1409851328)
+  })
+
+  it('supports SHA-256-only getFileReputation and exposes EXTERNAL/NOT_SET constants', function (done) {
+    const sha256 = '142e1d688ef0568370c37187fd9f2351d7ddeda574f8bfa9b0fa4ef42db85aa2'
+    expect(FileProvider.EXTERNAL).to.equal(15)
+    expect(TrustLevel.NOT_SET).to.equal(0)
+
+    let capturedPayload = null
+    const dxlClient = {
+      asyncRequest: function (request, callback) {
+        capturedPayload = MessageUtils.jsonPayloadToObject(request)
+        const resp = new dxl.Response(request)
+        MessageUtils.objectToJsonPayload(resp, { reputations: [] })
+        callback(null, resp)
+      }
+    }
+    const tieClient = new TieClient(dxlClient)
+    const hashes = {}
+    hashes[HashType.SHA256] = sha256
+    tieClient.getFileReputation(function (err, reps) {
+      expect(err).to.be.null
+      expect(reps).to.deep.equal({})
+      expect(capturedPayload.hashes).to.have.lengthOf(1)
+      expect(capturedPayload.hashes[0].type).to.equal('sha256')
+      expect(Buffer.from(capturedPayload.hashes[0].value, 'base64').toString('hex')).to.equal(sha256)
+      done()
+    }, hashes)
   })
 })
